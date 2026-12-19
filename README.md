@@ -46,6 +46,27 @@ Open `build/index.html` and press Play. The slider follows receipt order, not wa
 
 乱序与迟到是两个独立标签，可以同时出现。例子中有 6 条记录比更大序号晚到，但耗时仍低于 15 秒。
 
+## 中断后重试，结果还一样吗？
+
+[重放核验工具](audit_replay.py)先把完整日志一次写入内存数据库，再将相同日志分批写入临时 SQLite 文件。每批提交后关闭连接，重新打开并重发上一批，最后重新导入整份日志。工具将分批重试后的报告和整份重试后的报告分别与一次写入的报告对照，包括每条收据的顺序、首条记录引用、告警和各批次的缺口。临时数据库会自动清理，已有报告和原数据库保持不变。
+
+先用上面的 `demo` 命令生成 `build/report.json`，再运行以下命令。
+
+```sh
+python3 -B audit_replay.py samples.jsonl --batch-size 17 --report build/report.json
+python3 -B -m unittest test_audit_replay -v
+```
+
+默认样例有 260 条接收记录、5 个数据流。按每批 17 条拆成 16 批，重发新增 0 条，完整报告一致。改成 `--batch-size 1` 可核对每条收据单独提交的情况。核对已有报告时，输入要覆盖生成它的完整历史，不能只给最后一批。省略 `--report` 可仅比较两种写入方式。
+
+| 检查对象 | 预期结果 |
+| --- | --- |
+| 在 ESS-03 / A 的第 12 个采样上分别注入四种故障 | 丢弃后缺失 3 条，延迟后迟到 12 条，重复后重复 3 条，冲突后冲突 2 条 |
+| 同一毫秒内，A 批次重发与 B 批次新采样交错 | 两批序号都从 1 开始，各自保留首条收据 |
+| 仅修改已导出报告的首条收据引用 | 即使总数没变，也会定位到 `$.events[0].canonical` |
+
+核验退出码 **0** 表示重放结果一致，**1** 表示发现差异，**2** 表示参数、输入或存储错误。默认示例可以复现，同时仍有两处缺口和一条冲突，所以 `replay --check` 仍会返回 1。测试模拟了提交成功后连接中断再重试，未模拟提交途中断电或磁盘损坏。
+
 ## 给一条采样注入故障
 
 下面人为丢弃 ESS-03 的第 12 条采样，验证最终缺口从 2 增至 3。新文件要求路径尚不存在。另选一个输出目录，避免和原实验的收据混在一起。
@@ -109,6 +130,7 @@ WHERE r.kind = 'conflict';
 | [packetledger.py](packetledger.py) | 命令行入口、检查退出码与报告写入 |
 | [faults.py](faults.py) | 生成回放记录并注入故障 |
 | [ledger.py](ledger.py) | 验证输入、写入 SQLite、核对缺口与冲突 |
+| [audit_replay.py](audit_replay.py)、[test_audit_replay.py](test_audit_replay.py) | 重启后重试、逐项比较导出报告与故障对照 |
 | [dashboard.py](dashboard.py) | 将回放数据封装为离线交互页面 |
 | [test_ledger.py](test_ledger.py)、[test_cli.py](test_cli.py) | 数据一致性、故障注入、命令行与导出测试 |
 
