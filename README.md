@@ -1,6 +1,30 @@
 # PacketLedger
 
-[在线回放](https://weizechen020420-sketch.github.io/packetledger/) · [下载源码](https://github.com/weizechen020420-sketch/packetledger/archive/refs/heads/main.zip)
+[风电与储能对账](https://weizechen020420-sketch.github.io/packetledger/grid-report.html) · [在线回放](https://weizechen020420-sketch.github.io/packetledger/) · [时钟漂移实验](https://weizechen020420-sketch.github.io/packetledger/clocks.html) · [下载源码](https://github.com/weizechen020420-sketch/packetledger/archive/refs/heads/main.zip)
+
+PacketLedger 用三组合成记录复核设备采样。可以对照边缘端和云端的原始数据，重放断连后的补传过程，也可以用双向探测检查设备重启前后的走时偏差。Python 3.9 及以上版本可运行，**58 项自动化测试**，仅使用标准库。
+
+## 风电与储能对账
+
+**边缘端有 20 条采样，云端也有 20 行，为什么仍缺 3 条？**
+
+打开[交互报告](https://weizechen020420-sketch.github.io/packetledger/grid-report.html)，点「复查仍缺」查看没对上的采样。清除筛选后搜索第 40 行，可以看到同一次采样的电压从首张收据的 24220 mV 变成了 24120 mV。
+
+| 检查时刻 | 已匹配采样 | 仍缺采样 | 新到记录如何影响结果 |
+| --- | ---: | ---: | --- |
+| 第 20 秒 | 13 / 20 | 7 | 固定这 20 条边缘采样，后续按同一清单复查 |
+| 第 40 秒 | 17 / 20 | 3 | 3 条补传和 1 条普通迟到填上了 4 个缺口 |
+
+复查时云端另外 3 行分别是重复收据、数值冲突的追加收据和仅在云端出现的收据，均无法填补剩余缺口。这组实验假定两端时钟同步，数据和限值均为虚构。
+
+```sh
+python3 -B grid_quality.py --demo --out build/grid-report.html
+python3 -B -m unittest discover -v
+```
+
+[查看方法与自定义输入](grid.md) · [下载合成记录](grid-demo.csv) · [核对代码](grid_quality.py) · [16 项对账测试](test_grid_quality.py)
+
+## 断连与补传回放
 
 **设备掉线后，云端缺了 10 条采样。补传结束时，接收数反而多了 2 条。采样到底齐不齐？**
 
@@ -10,7 +34,7 @@ PacketLedger 按网关接收次序重放遥测数据，分别记录每次到达�
 
 *Offline telemetry replay and fault injection with SQLite. Reconcile out-of-order deliveries, inspect conflicting payloads, and revisit each gap as it closes. Python 3.9+, no external dependencies.*
 
-## 运行示例
+### 运行示例
 
 下载源码并解压，在包含 `packetledger.py` 的目录中执行以下命令。也可以把 [离线回放页](index.html) 下载到本地，用浏览器打开。GitHub 文件页只显示 HTML 源码。
 
@@ -45,6 +69,43 @@ Open `build/index.html` and press Play. The slider follows receipt order, not wa
 | **合计** | **2 条重复，1 条冲突** | **260** | **257** | **17** | **11** | **2** |
 
 乱序与迟到是两个独立标签，可以同时出现。例子中有 6 条记录比更大序号晚到，但耗时仍低于 15 秒。
+
+## 设备重启后，如何把采样时间对到同一个时钟？
+
+[打开时钟复核报告](https://weizechen020420-sketch.github.io/packetledger/clocks.html) · [查看 240 条模拟探测](probes.csv) · [复算代码](clock_drift.py) · [测试用例](test_clock_drift.py)
+
+同一台采样设备重启后，本地计时器回到零附近，走时速率也可能改变。直接把前后记录合起来拟合，会让同一个本地读数对应两个网关时刻。这里按设备和启动批次各自校准，每组前 60 次探测用于拟合，最后 20 次单独验证。点开报告的「查看 80 条探测明细」可以找到被剔除的探测和第一条越界记录。
+
+| 设备 / 批次 | 预设漂移 | 拟合漂移 | 慢响应 | 有效验证点中越界 | 结果 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| IMU-01 / A | +80 ppm | +80 ppm | 6 | 0 / 18 | 可映射 |
+| IMU-01 / B | −40 ppm | −40 ppm | 6 | 0 / 18 | 可映射 |
+| IMU-02 / A | 0 ppm，验证段变为 +200 ppm | 0 ppm | 6 | 18 / 18 | 暂停映射 |
+
+每组第 13、28、42、54、67、78 次探测各增加 500 ms 的单向延迟。前两组验证了重启隔离与慢响应筛选。第三组从第 61 次开始，每经过 50 秒设备时间，多出 10 ms 网关时间。模型保留拟合段的 0 ppm，验证段暴露了变化。这里的 ppm 是网关时间相对设备时间的增量。+80 ppm 表示设备计时 1,000 秒，网关多走 80 ms。
+
+```sh
+python3 -B clock_drift.py --demo --out build/clocks
+python3 -B clock_drift.py --input probes.csv --align IMU-01 A 800000
+python3 -B clock_drift.py --input probes.csv --check
+python3 -B -m unittest test_clock_drift -v
+```
+
+第一条命令需要一个新目录，生成探测表、逐行 JSON 和[离线报告](clocks.html)。第二条把 IMU-01 的 A 批次本地读数 800,000 ms 换算成网关时刻 1,790,813,300,040 ms。第三条因 IMU-02 失配而按预期返回 1。省略 `--check` 时正常生成报告返回 0。输入错误、目录已存在或请求了不可用的映射返回 2。原始记录不会被改写。
+
+### 使用自己的双向探测
+
+每行代表一次独立的往返探测。网关在 `request_ms` 发出请求，在 `reply_ms` 收到响应，设备在两者之间采集 `local_ms`。单位为整数毫秒。请求和回复使用同一个网关时钟，所有设备共用这一时间基准。下面展示表头和一行格式。
+
+```csv
+device,boot,seq,local_ms,request_ms,reply_ms
+IMU-01,A,1,300000,1790812799996,1790812800004
+```
+
+- 每个设备和启动批次需要 12–512 条探测，每次最多 64 组。程序按探测序号排序，重复序号、设备计时器回绕或网关请求时间回退都会报错。重启后应使用新的批次号。
+- 取前 75% 的探测向下取整。往返耗时超过训练段中位数加 `max(4 ms, 4 × 中位绝对偏差)` 的探测标成慢响应。用其余训练点计算网关中点与设备读数之差，取所有两点斜率的中位数估计相对漂移，再取扣除漂移后的中位数估计偏移。
+- 拟合时刻应落在请求与回复的闭区间内，两端各放宽 1 ms。只有非慢响应记录均未越界且至少有 3 个有效验证点，才允许在观测范围内执行 `--align`。该检查无法排除持续单向网络偏差，也无法保证两个探测间的插值精度。更短的探测间隔有助于定位突变时刻。
+- 此实验独立于下方单向接收流水。`samples.jsonl` 只有采样与到达时刻，无法独立分离网络排队和时钟偏移。不要拿接收时间充当往返探测。以上数字仅描述构造的合成时钟。
 
 ## 中断后重试，结果还一样吗？
 
@@ -127,6 +188,8 @@ WHERE r.kind = 'conflict';
 
 | 文件 | 用途 |
 | --- | --- |
+| [grid_quality.py](grid_quality.py)、[test_grid_quality.py](test_grid_quality.py) | 按两个截止时间核对边缘记录、云端收据和逐项读数 |
+| [clock_drift.py](clock_drift.py)、[clock_report.py](clock_report.py)、[test_clock_drift.py](test_clock_drift.py) | 分批校准时钟，识别慢响应，绘制偏差并验证时间映射 |
 | [packetledger.py](packetledger.py) | 命令行入口、检查退出码与报告写入 |
 | [faults.py](faults.py) | 生成回放记录并注入故障 |
 | [ledger.py](ledger.py) | 验证输入、写入 SQLite、核对缺口与冲突 |
@@ -140,4 +203,4 @@ WHERE r.kind = 'conflict';
 
 导出报告需要在内存中保留所有接收记录。每个流只保存已见序号，最终排序合并为缺口区间，不为每个缺失序号分配对象。建议按实验分目录，避免多个进程同时向同一目录导出报告。
 
-测试覆盖分批重放、跨连接持久化、收据碰撞回滚、重启隔离、阈值边界、故障注入、随机缺口对照和 CLI 退出码。运行默认示例后，可用 `python3 -B coverage_figure.py` 从 JSON 报告重绘页首图。
+共 58 项测试，包含 16 项风电与储能对账、12 项时钟校准和 30 项采样回放相关测试。回放测试覆盖分批重放、跨连接持久化、收据碰撞回滚、重启隔离、阈值边界、故障注入、随机缺口对照和 CLI 退出码。运行默认示例后，可用 `python3 -B coverage_figure.py` 从 JSON 报告重绘页首图。
