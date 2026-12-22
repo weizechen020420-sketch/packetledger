@@ -1,12 +1,14 @@
 # PacketLedger
 
+The device recorded 20 samples. The server has 20 receipts. **Three samples are still missing.** In the [wind and storage example](https://weizechen020420-sketch.github.io/packetledger/grid-report.html), a duplicate, a conflicting value and a server-only receipt account for the other three rows.
+
+PacketLedger uses Python and SQLite to reconcile device logs after a disconnect. The [ledger](ledger.py) keeps the first sample for each device, boot and sequence number. Later receipts stay available for inspection. The examples use synthetic records and run offline.
+
 [风电与储能对账](https://weizechen020420-sketch.github.io/packetledger/grid-report.html) · [在线回放](https://weizechen020420-sketch.github.io/packetledger/) · [时钟漂移实验](https://weizechen020420-sketch.github.io/packetledger/clocks.html) · [下载源码](https://github.com/weizechen020420-sketch/packetledger/archive/refs/heads/main.zip)
 
 PacketLedger 用三组合成记录复核设备采样。可以对照边缘端和云端的原始数据，重放断连后的补传过程，也可以用双向探测检查设备重启前后的走时偏差。Python 3.9 及以上版本可运行，**58 项自动化测试**，仅使用标准库。
 
 ## 风电与储能对账
-
-**边缘端有 20 条采样，云端也有 20 行，为什么仍缺 3 条？**
 
 打开[交互报告](https://weizechen020420-sketch.github.io/packetledger/grid-report.html)，点「复查仍缺」查看没对上的采样。清除筛选后搜索第 40 行，可以看到同一次采样的电压从首张收据的 24220 mV 变成了 24120 mV。
 
@@ -31,8 +33,6 @@ python3 -B -m unittest discover -v
 PacketLedger 按网关接收次序重放遥测数据，分别记录每次到达和每个采样点。把时间轴拖到任意一条记录，就能看到当时的缺口、后续补传填上了哪些序号，以及设备重启后有没有误判重复。
 
 ![第 16、31、47 次接收后，缺口从 10 降到 5，最后归零](coverage.svg)
-
-*Offline telemetry replay and fault injection with SQLite. Reconcile out-of-order deliveries, inspect conflicting payloads, and revisit each gap as it closes. Python 3.9+, no external dependencies.*
 
 ### 运行示例
 
